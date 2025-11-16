@@ -1,0 +1,159 @@
+---
+title: "Emma Levin, Pset_8"
+output:
+  pdf_document: default
+  html_document: default
+date: "2024-04-12"
+name: Emma Levin
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Problem 1
+
+Here we will will estimate the parameter $\alpha$ for the Rayleigh distribution of ocean wave height 
+$$f_h(h) = \frac{h}{\alpha^2}e^{\frac{-h^2}{2\alpha^2}}$$
+using the method of maximum likelihood estimation with a given set of observations. First given the above pdf for the Rayleigh distribution, we obtain the following likelihood function for such a distribution, with each data point $x_i$:
+$$l = \prod_{i=1}^n \frac{x_i}{\alpha^2}e^{\frac{-x_i^2}{2\alpha^2}} $$
+So the log-likelihood that we seek to maximize is
+$$\log(l) = \sum_1^n \log(x_i) - 2nlog(\alpha)-\frac{1}{\alpha^2}\sum_i^n x_i^2/2 $$
+when we take the derivative of the log-likelihood and set it to zero, we find
+$$0 = -2n(1/\alpha) + 2(1/\alpha^3)\sum_1^nx_i^2/2 $$
+Solving for the MLE estimate $\hat{\alpha}$, we find
+$$\hat{\alpha} = \left(\frac{1}{2n}\sum_1^nx_i^2 \right)^{1/2} $$
+In our example we are given 10 ocean heights, so $n=10$. Now we solve for the MLE estimator of $\hat{\alpha}$.
+```{r cars}
+n = 10
+# vector of wave height data
+heights <- c(1.5, 2.8, 2.5, 3.2, 1.9, 4.1, 3.6, 2.6, 2.9, 2.3)
+
+# using the equation above to estimate 
+alpha_hat = (1/(2*n)*(sum(heights*heights)))**.5
+alpha_hat
+```
+
+## Problem 2
+see attached written work
+
+## Problem 3
+
+Part a) here we select the windspeeds only during NT and T events and fit the results with a GEV distribution.
+
+```{r}
+library(evd)
+
+# get data from csv file
+wind_data <- read.csv('/Users/emmalevin/desktop/CEE460/HW8_windspeed.csv')
+
+# restructure data/time column to extract annual maximum
+wind_data$datetime_column <- as.POSIXct(wind_data$Date.Time, format = "%m/%d/%Y %H:%M")
+
+# winds during NT event
+winds_nt<- wind_data[wind_data$Independent.Non.Thunderstorm == 1, ] 
+# Extract the year from the datetime column
+winds_nt$year <- format(winds_nt$datetime_column, "%Y")
+
+# winds during T event
+winds_t<- wind_data[wind_data$Independent.Thunderstorm == 1, ] 
+winds_t$year <- format(winds_t$datetime_column, "%Y")
+
+# find the annual maximum during NT events
+annual_max_wind_nt <- aggregate(winds_nt$Wind.Speed..Standardized..mph., by = list(winds_nt$year), FUN = max)
+
+# find the annual maximum during T events
+annual_max_wind_t <- aggregate(winds_t$Wind.Speed..Standardized..mph., by = list(winds_t$year), FUN = max)
+
+# fit a GEV to NT event and output parameters
+winds_nt.fit <- fgev(annual_max_wind_nt[,2])
+winds_nt.fit$estimate
+
+```
+
+```{r}
+# fit a GEV to T event and output parameters
+winds_t.fit <- fgev(annual_max_wind_t[,2])
+winds_t.fit$estimate
+```
+Part b) here we will plot the return levels for NT and T events and compare their shapes
+```{r}
+# plot return leven for NT events
+plot(winds_nt.fit, which = 4, xlab='-1/log(1-p)') # Return
+```
+Based on the concavity of this plot for NT events, I estimate at shape parameter $$\xi < 0 \approx -0.2$$. As discussed in lecture 13, with such a shape parameter $\xi < 0$, we can approximate that the annual maximum windspeed for NT events follows a Weibull distributrion. At higher return periods the return level of windspeeds is larger for T vs. NT events (roughly 80mph vs. 70mph). This makes sense, as thunderstorms yield more extreme winds. 
+
+```{r}
+# plot return leven for T events
+plot(winds_t.fit, which = 4, xlab='-1/log(1-p)') # Return
+```
+Based on the linearity of this plot for T events, I estimate at shape parameter approximately equal to 0. As discussed in lecture 13, with such a shape parameter equal to zero, we can approximate that the annual maximum windspeed for NT events follows a Gumbel distributrion. 
+
+## Problem 4
+Here we load storm surge data for a past and future scenario and fit the distribution using a GPD.
+We first load the data.
+```{r}
+# occurrence rates for poisson process
+v_past = .34
+v_future = .7
+
+# past storm surge data
+df_past <- data.frame(read.csv('/Users/emmalevin/desktop/CEE460/HW8_cnrm2000NY_surge_all.csv'))
+# future storm surge data
+df_future <- data.frame(read.csv('/Users/emmalevin/desktop/CEE460/HW8_cnrm2100NY11ro_all.csv'))
+
+```
+
+
+Next, to choose a threshold for the GPD fit we analyze the tc plots for the historical data and future projections
+```{r}
+library(ismev)
+par(mfrow = c(1,2))
+options(repr.plot.width=20, repr.plot.height=10)
+tcplot(df_past$surgecnrm, tlim = c(0,3.5),model = "gpd",std.err=FALSE)
+tcplot(df_future$surgecnrm11ro2100 , tlim = c(0,3.5),model ="gpd",std.err=FALSE)
+```
+Since we do not gleam much information from these plots, we take a look at the histograms for both datasets and arbitrarily choose a threshold for the GPD fit
+```{r}
+par(mfrow = c(1,2))
+options(repr.plot.width=20, repr.plot.height=10)
+hist(df_past$surgecnrm)
+hist(df_future$surgecnrm11ro2100)
+```
+We will select a threshold of 2 for the GPD distributions of both datasets. First we fit the GPD distribution to the past data. We analyze the PP, QP, and density plots to ensure a proper fit.
+
+```{r}
+past.fit <- fpot(df_past$surgecnrm, threshold = 2)
+par(mfrow = c(2,2))
+plot(past.fit, which = 1) # PP plot
+plot(past.fit, which = 2) # QQ plot
+plot(past.fit, which = 3) # Density Plot
+```
+We observe a near linear PP plot, a well-fitted QP plot, and a close alignment in the density plot between our fitted distribution and the density of the empirical data. We move on to fit the GPD distribution for the future projections.
+```{r}
+future.fit <- fpot(df_future$surgecnrm11ro2100, threshold = 2)
+par(mfrow = c(2,2))
+plot(future.fit, which = 1) # PP plot
+plot(future.fit, which = 2) # QQ plot
+plot(future.fit, which = 3) # Density Plot
+```
+Again, the fitted GPD distribution appears to be a good representation of the empirical data based on the above plots. Now from lecture 14 slide 11, we consider the assumption that hurricanes follow a poisson process. We want to solve for the return period, T. From the lectures we can solve for the return period T such that $1/T = 1-e^{\lambda \mbox{ p}(H>h)}$, where $\mbox{ p}(H>h)$ is the fitted GPD distribution we just derived above. Let's assume our fitted distribution has a CDF of $F_h$. Thus, we can rewrite our solution for the return period as follows:
+$$1/T = 1-e^{\lambda (1-F_h)} \\ T = 1/[1-e^{\lambda (1-F_h)}]$$
+We solve for the return period by using an R function to compute the CDF of our fitted distribution, we we plug in the fitted parameters. We plot the results for both past and future conditions.
+ 
+```{r}
+height <- seq(from=past.fit$threshold,to=6,by=0.1)
+
+F_past = 1 - pgpd(height,loc=past.fit$threshold,scale=past.fit$param[[1]],shape=past.fit$param[[2]])
+F_future = 1 - pgpd(height,loc=future.fit$threshold[[1]],scale=future.fit$estimate[[1]],shape=future.fit$estimate[[2]])
+T_past = 1/(1-exp(-v_past*F_past))
+T_future = 1/(1-exp(-v_future*F_future))
+ 
+options(repr.plot.width=7, repr.plot.height=5)
+par(mfrow = c(1, 1))
+plot(T_past,height,log='x',xlim=c(10,10**4),type='l',col='blue',xlab='Return Period (years)',ylab='Surge (m)')
+lines(T_future,height,col='red')
+grid()
+legend("topright", legend = c("Future", "Past"), col = c("red", "blue"), lty = 1)
+```
+We observe that for a given storm surge level above ~3.2, in the future projections, such a storm surge level has a lower return period than in the historical data. This means that such extreme storm surge levels are projected to occur more frequently in the future. 

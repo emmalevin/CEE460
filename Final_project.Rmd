@@ -1,0 +1,812 @@
+---
+title: "Final_Project"
+output:
+  pdf_document: default
+  html_document: default
+date: "2024-04-23"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+Tidal Effects: We will first subtract the tide from the recorded sea level to determine the ‘pure sea level’.
+```{r}
+# data
+df_surge = read.csv('/Users/emmalevin/desktop/CEE460/final_project/gauge.csv')
+
+# clean data of missing or infinte values
+df_surge <- na.omit(df_surge)
+
+# add a column for 'pure sea level' s_m_t, sea level minus tides
+df_surge$s_m_t = df_surge$s - df_surge$tide
+
+```
+
+Histogram of tidal impacts
+```{r}
+hist(df_surge$tide,  xlab = "Tide height (m)", main = "Tide Magnitude (1926-2017)")
+```
+
+
+We can also check the tidal effects during Hurricane Sandy.
+```{r}
+# index hurricane sandy years
+df_sandy <- df_surge[df_surge$time >= 2012.82 & df_surge$time <= 2012.84, ]
+
+# plot hurricane sandy absolute tidal contribution and ratio
+#par(mfrow = c(2, 1), pin = c(4, 1)) 
+
+plot(df_sandy$time, df_sandy$s, type = "l", col = "red", xlab = "Time", ylab = "Sea Level (m)", main = "Hurricane Sandy Tidal Contribution")
+lines(df_sandy$time, df_sandy$tide, col = "blue")
+points(2012.8297, .598, col = "blue", pch = 19)
+points(2012.8297, 3.417, col = "red", pch = 19)
+text(2012.829, .598, "Tidal Contribution = 0.598", pos = 3)
+text(2012.829, 2.8, "Total = 3.417", pos = 3)
+legend("topright", legend = c("Total sea level (s + t) ", "Tidal contribution only (t)"), col = c("red", "blue"), lty = 1)
+
+#plot(df_sandy$time, df_sandy$t_t_s, type = "l", col = "green", xlab = "Time", ylab = "Tidal impact/Total SL", main = "Proportion of Hurricane Sandy tidal impact")
+
+max(df_sandy$s)
+df_sandy$tide[df_sandy$s == max(df_sandy$s)]
+df_sandy$time[df_sandy$s == max(df_sandy$s)]
+```
+We will fit a linear regression to the pure sea level to understand annual sea level rise
+```{r}
+slr.fit <- lm(s_m_t ~ time, data = df_surge)
+slr.fit$coefficients
+```
+
+Use linear regression to get future projections of sea level rise, and projected sea level rise from 2020-2070
+```{r}
+df_future = read.csv('/Users/emmalevin/desktop/CEE460/final_project/tidal.csv')
+
+# predict future sea level rise
+df_future$predicted_SLR <- predict(slr.fit, newdata = df_future)
+
+# change in sl from 2020-2070
+df_future$predicted_SLR[length(df_future$predicted_SLR)] - df_future$predicted_SLR[1] 
+```
+
+Subtract linear trend for historical data to do storm surge analysis.
+```{r}
+# predicted SR using regression
+predict_past_SL = predict(slr.fit)
+
+# future projections for storm surge
+df_surge$s_m_t_sl = df_surge$s_m_t - unname(predict_past_SL)
+
+```
+
+Obtain clusters for storm surge magnitudes
+```{r}
+# Identify clusters with a numeric threshold
+clusters = clusters(df_surge$s_m_t_sl, u = 1, cmax=TRUE)
+
+# storm surge values
+surge = unname(clusters)
+
+# maximum and time when this occurred
+max(surge)
+df_surge$time[df_surge$s_m_t_sl == max(surge)]
+
+#how many sd above the mean (max is 2.75 m during Sandy, 5.5 sd above the mean, which is 1.21, sd is .28)
+mean(surge)
+sd(surge)
+print((max(surge) - mean(surge))/sd(surge))
+
+# historgram of storm surge data
+hist(surge)
+```
+Fit GPD distribution to surge data
+```{r}
+# first check if 1m threshold is ok
+tcplot(surge, tlim = c(0,max(surge)*.99), model = "gpd", std.err = FALSE)
+mtext("1980-2000 U Plots", side = 3, line = -1, outer = TRUE)
+
+# 1m threshold is ok
+```
+Now we actually fit the GPD distribution, following pset 8, problem 4
+```{r}
+# threshold
+u = 1.0
+
+# fitting historical data
+surge.fit <- fpot(surge, threshold = u, model = "gpd")
+sig = surge.fit$estimate[1]
+xi = surge.fit$estimate[2]
+
+surge.fit$estimate
+##       scale       shape 
+##   0.1747861   0.2015942 
+```
+
+Remember that the default distribution plots do not include one that plots return level against return period. Therefore we can define our own return level as a function of return period T. We can then compare the return period curves for the two datasets (historical vs future). We follow pset 8 problem 4 to determine return periods/levels
+```{r}
+# annual rate of storm occurrence, assume 10% increase for future
+nu_hist = length(surge)/(2017-1926)
+nu_proj = 1.1*nu_hist
+
+T = 1:500 #define array of return period values
+
+#return level function - inputs are from fpot 
+h_t = function(u, sig, xi, lamb, Pu, T){
+  return (u + sig/xi * (((-lamb*Pu)/(log(1-(1/T))))^xi - 1))}
+
+#probability that surge data is greater than threshold
+Pu= length(surge[surge>= u])/length(surge)
+
+#lambdas provided in the question, the rest defined above
+ht_hist = h_t(u, sig, xi, nu_hist, Pu, T)
+ht_proj = h_t(u, sig, xi, nu_proj, Pu, T)
+
+#compare the curves for 100 year event
+plot(T, ht_hist, type = 'l', col = 'blue', ylab="Return Level (m)", xlab="Return Period (yr)")
+lines(T, ht_proj, col = 'red')
+abline(v=100, lty = 2, col = 'black')
+abline(h=2.353057, lty = 2, col = 'blue')
+abline(h=2.396126, lty = 2, col = 'red')
+legend("bottomright", legend = c('Stationary nu', '10% increased nu', '100-year event', 'nu 100-year=2.40', '110% nu 100-year=2.56'), col = c('blue', 'red', 'black', 'blue', 'red'), lty = c(1,1,2,2,2))
+
+
+
+```
+```{r}
+#compare the curves
+plot(T, ht_hist, type = 'l', col = 'blue', ylab="Return Level (m)", xlab="Return Period (yr)")
+lines(T, ht_proj, col = 'red')
+abline(h=2.751377, lty = 2)
+abline(v=225, lty=2, col='blue')
+abline(v=205, lty=2, col='red')
+legend("bottomright", legend = c('nu', '10% increased nu', 'Sandy Surge', 'Sandy stationary nu = 225', 'Sandy increased nu = 205'), col = c('blue', 'red', 'black', 'blue', 'red'), lty = c(1,1,2, 2,2))
+
+```
+Monte Carlo Simulations: This expected loss over 2020-2070 can be estimated using Monte Carlo simulations of a Poisson Process of storm surge arrivals with the mean reoccurrence rate 𝜆. Use monte carlo simulation for homogeneous poisson process 
+```{r}
+
+# homogeneous poisson process
+pois_homogenous <- function(lambda,t){
+  ### Initialize variables
+  # vector to store arrival times
+  arrivals = NULL
+  
+  # jth arrival time
+  s = 0; j = 0;
+  
+  repeat{     
+    # Simulate arrival time
+    u = runif(1)
+    x = -1/lambda*log(u)
+    s = s + x
+    
+    # Check
+    if (s > t){
+      break 
+    } else {
+      j = j + 1
+      arrivals[j] = s
+    }
+  }
+  
+  # Number of arrivals
+  n = length(arrivals)
+  
+  # Output
+  return(list(n,arrivals))
+}
+```
+
+Sample from poisson process with flood height as a sum of 1) storm surge sampled from fitted GPD distribution, 2) sea level rise from fitted model (which we obtain from df_future), and 3) tidal prediction from df_future. (The index of the nearest predicted tide is calculated using round(t*365.25*24) where 𝑡 is the arrival time relative to 2020.)
+
+Once for homogeneous poisson process
+```{r}
+# poisson process for storms
+pois_storms_homogeneous = pois_homogenous(nu_hist,50)
+
+# times at which they occur
+times_homogeneous = df_future$time[round(pois_storms_homogeneous[[2]]*365.25*24)]
+
+# tidal contribution
+tides_homogeneous = df_future$tidal[round(pois_storms_homogeneous[[2]]*365.25*24)]
+
+# sea level rise contribution
+slr_homogeneous = df_future$predicted_SLR[round(pois_storms_homogeneous[[2]]*365.25*24)]
+
+# storm surge contribution from fitted GPD
+surge_homogeneous = rgpd(pois_storms_homogeneous[[1]], loc=1, scale = sig, shape = xi)
+
+# total flood
+flood_homogeneous = tides_homogeneous + slr_homogeneous + surge_homogeneous
+
+```
+
+Again for nonhomogeneous poisson process
+```{r}
+pois_nonhomogenous <- function(lambda_t,lambda,t){
+  ### Initialize variables
+  # vector to store arrival times from nonhomogenous PP
+  arrivals = NULL; j = 0;
+  
+  # jth arrival time from homogenous PP
+  s = 0; 
+  
+  repeat{
+    # Simulate arrival time from homogenous PP
+    u = runif(1)
+    x = -1/lambda*log(u)
+    s = s + x
+    
+    if (s > t){
+      break
+    } else {
+      u = runif(1)
+      if (u <= lambda_t(s)/lambda){
+        j = j + 1
+        arrivals[j] = s
+      }
+    }
+
+  }
+  
+  n = length(arrivals)
+  return(list(n,arrivals))
+}
+```
+
+Assume over the 50 years, the arrival rate increases by 10% in total, assuming linear increase each year
+```{r}
+lambda_t <- function(t){
+  return((nu_proj - nu_hist)/(50)*t + nu_hist)
+}
+```
+
+Simulate this nonhomogeneous poisson process
+```{r}
+# nonhomogeneous poisson process
+pois_storms_nonhomogeneous = pois_nonhomogenous(lambda_t,nu_hist,50)
+
+# times at which they occur
+times_nonhomogeneous = df_future$time[round(pois_storms_nonhomogeneous[[2]]*365.25*24)]
+
+# tidal contribution
+tides_nonhomogeneous = df_future$tidal[round(pois_storms_nonhomogeneous[[2]]*365.25*24)]
+
+# sea level rise contribution
+slr_nonhomogeneous = df_future$predicted_SLR[round(pois_storms_nonhomogeneous[[2]]*365.25*24)]
+
+# storm surge contribution from fitted GPD
+surge_nonhomogeneous = rgpd(pois_storms_nonhomogeneous[[1]], loc=1, scale = sig, shape = xi)
+
+# total flood
+flood_nonhomogeneous = tides_nonhomogeneous + slr_nonhomogeneous + surge_nonhomogeneous
+
+```
+
+
+Get building vulnerability data to calculate loss ratio and fit logistic regression for loss ratio
+```{r}
+df_damage = read.csv('/Users/emmalevin/desktop/CEE460/final_project/buildingdata.csv')
+
+# loss ratio
+df_damage$lr = df_damage$replace/df_damage$value
+
+# r values
+df_damage$r = df_damage$w - df_damage$b
+
+# fit logistic regression
+lr.fit <- glm(lr ~ r, family = "binomial", data = df_damage)
+lr.fit$coefficients
+```
+
+Plot results of logistic regression and raw data
+```{r}
+plot(df_damage$r, df_damage$lr, xlab="r (m)", ylab="Loss Ratio", main="Logistic Regression")
+r_array = -3:4
+mean = exp(-2.4269919 + 0.7358446 *r_array)/(1+exp(-2.4269919 + 0.7358446 *r_array))
+lines(r_array,mean, lwd = 2, col = "red")
+legend("topleft", legend = c('LR prediction'), col = c('red'), lty = c(1))
+```
+Calculating PVL without any mitigation strategies
+```{r}
+df_community = read.csv('/Users/emmalevin/desktop/CEE460/final_project/community.csv')
+
+# array of PVL for each year
+PVL_all = c()
+
+# Loop through all the possible flood events in the event of a storm
+for (i in seq_along(flood_homogeneous)) {
+  
+  # determine if there are any losses 
+  if (flood_homogeneous[i] > 1) {
+  
+    # calculate a vector of r values for all homes in community
+    r = flood_homogeneous[i] - (df_community$g + df_community$b)
+    
+    # calculate loss ratio for all homes in community
+    lr = exp(-2.4269919 + 0.7358446 *r)/(1+exp(-2.4269919 + 0.7358446 *r))
+    
+    # calculate monetary loss for all homes based on loss ratio
+    loss = df_community$value*lr
+    
+    # total loss for all homes during this storm event
+    total_loss = sum(loss)
+    
+    # present value of future loss for this storm event
+    PVL = total_loss*(1/(1+0.03))^(times_homogeneous[i]-2020)
+    
+  } else {
+    # assume no losses if floods are less than 1 m high
+    PVL = 0
+  }
+  # populate array of all present value losses for all storm events
+  PVL_all[i] = PVL
+}
+
+PVL_total = sum(PVL_all)
+PVL_total
+```
+
+Run 500 realizations of a poisson process to generate 500 realizations of different storms, from which we will calculate losses .
+Assuming fixed annual storm arrival rate 
+```{r}
+# PVL vector for all realizations
+PVL_realizations = c()
+
+for (j in 1:500) {
+  
+  # poisson process for storms
+  pois_storms_homogeneous = pois_homogenous(nu_hist,50)
+
+  # times at which they occur
+  times_homogeneous = df_future$time[round(pois_storms_homogeneous[[2]]*365.25*24)]
+
+  # tidal contribution
+  tides_homogeneous = df_future$tidal[round(pois_storms_homogeneous[[2]]*365.25*24)]
+
+  # sea level rise contribution
+  slr_homogeneous = df_future$predicted_SLR[round(pois_storms_homogeneous[[2]]*365.25*24)]
+
+  # storm surge contribution from fitted GPD
+  surge_homogeneous = rgpd(pois_storms_homogeneous[[1]], loc=1, scale = sig, shape = xi)
+
+  # total flood
+  flood_homogeneous = tides_homogeneous + slr_homogeneous + surge_homogeneous
+  
+  
+  # array of PVL for each year
+  PVL_all = c()
+  # Loop through all the possible flood events in the event of a storm
+  for (i in seq_along(flood_homogeneous)) {
+  
+    # determine if there are any losses 
+    if (flood_homogeneous[i] > 1) {
+  
+      # calculate a vector of r values for all homes in community
+      r = flood_homogeneous[i] - (df_community$g + df_community$b)
+    
+      # calculate loss ratio for all homes in community based on logistic regression
+      lr = exp(-2.4269919 + 0.7358446 *r)/(1+exp(-2.4269919 + 0.7358446 *r))
+    
+      # calculate monetary loss for all homes based on loss ratio
+      loss = df_community$value*lr
+    
+      # total loss for all homes during this storm event
+      total_loss = sum(loss)
+    
+      # present value of future loss for this storm event
+      PVL = total_loss*(1/(1+0.03))^(times_homogeneous[i]-2020)
+    
+    } else {
+      # assume no losses if floods are less than 1 m high
+      PVL = 0
+    }
+    # populate array of all present value losses for all storm events
+    PVL_all[i] = PVL
+  }
+  
+  # All realizations of PVL
+  PVL_total = sum(PVL_all)
+  PVL_realizations[j] = PVL_total
+
+}
+# calculating expected loss and upper 10th percent
+mean(PVL_realizations)
+quantile(PVL_realizations, 0.9)
+
+```
+
+Histogram of PVL, included expected loss and upper 10%
+```{r}
+hist(PVL_realizations, xlab = "PVL (USD)", main = "PVL, unchanged frequencies")
+abline(v = 543218125, col = "red")
+abline(v = 434116727, col = "blue")
+legend("topleft", legend = c('Expected losses', 'Upper 10% of losses'), col = c('blue', 'red'), lty = c(1,1))
+```
+Functions for calculating cost based on delta_b and delta_d
+```{r}
+# cost for raising homes by deltab
+cost_b <- function(deltab) {
+  return(500*(10000 + 10*deltab))
+}
+
+# cost for raising dune by deltad
+cost_d <- function(deltad) {
+  return(20000000 + (1600*deltad)^2)
+}
+
+```
+
+First I try to find the optimal strategy for raising all homes by the same increment deltab, assuming fixed storm frequency
+```{r}
+# potential values by which we raise homes
+deltab_array = seq(from = 0, to = 1.5, by = .25)
+
+# array of total cost
+total_cost_array = c()
+
+for (b in seq_along(deltab_array)) {
+
+  PVL_realizations = c()
+
+  for (j in 1:500) {
+  
+    # poisson process for storms
+    pois_storms_homogeneous = pois_homogenous(nu_hist,50)
+
+    # times at which they occur
+    times_homogeneous = df_future$time[round(pois_storms_homogeneous[[2]]*365.25*24)]
+
+    # tidal contribution
+    tides_homogeneous = df_future$tidal[round(pois_storms_homogeneous[[2]]*365.25*24)]
+
+    # sea level rise contribution
+    slr_homogeneous = df_future$predicted_SLR[round(pois_storms_homogeneous[[2]]*365.25*24)]
+  
+    # storm surge contribution from fitted GPD
+    surge_homogeneous = rgpd(pois_storms_homogeneous[[1]], loc=1, scale = sig, shape = xi)
+
+    # total flood
+    flood_homogeneous = tides_homogeneous + slr_homogeneous + surge_homogeneous
+  
+  
+    # array of PVL for each year
+    PVL_all = c()
+    # Loop through all the possible flood events in the event of a storm
+    for (i in seq_along(flood_homogeneous)) {
+  
+      # determine if there are any losses 
+      if (flood_homogeneous[i] > 1) {
+  
+        # calculate a vector of r values for all homes in community
+        r = flood_homogeneous[i] - (df_community$g + df_community$b + deltab_array[b])
+    
+        # calculate loss ratio for all homes in community based on logistic regression
+        lr = exp(-2.4269919 + 0.7358446 *r)/(1+exp(-2.4269919 + 0.7358446 *r))
+    
+        # calculate monetary loss for all homes based on loss ratio
+        loss = df_community$value*lr
+    
+        # total loss for all homes during this storm event
+        total_loss = sum(loss)
+    
+        # present value of future loss for this storm event
+        PVL = total_loss*(1/(1+0.03))^(times_homogeneous[i]-2020)
+    
+      } else {
+        # assume no losses if floods are less than 1 m high
+        PVL = 0
+      }
+      # populate array of all present value losses for all storm events
+      PVL_all[i] = PVL
+    }
+  
+    # All realizations of PVL
+    PVL_total = sum(PVL_all)
+    PVL_realizations[j] = PVL_total
+
+  }
+  # calculating expected loss and total cost
+  expected_loss = mean(PVL_realizations)
+  cost_build = cost_b(deltab_array[b])
+  total_cost = expected_loss + cost_build
+  
+  total_cost_array[b] = total_cost
+
+}
+
+```
+
+Plot results for optimal strategy
+```{r}
+min(total_cost_array)
+
+plot(deltab_array, total_cost_array, 
+     xlab = "Home elevation amount (m)",  # Label for the x-axis
+     ylab = "Total cost (USD)",  # Label for the y-axis
+     main = "Total cost vs. Home Elevation Amount",  # Main title of the plot
+     col = "blue",  # Color of the points
+     pch = 16)      # Type of point marker
+```
+Optimal strategy is to elevate all homes by 1.5m, which would lead to a total cost of $153,280,323
+
+Then I try to find the optimal strategy for increasing the sand dune height by deltad, assuming fixed storm arrival rate. 
+```{r}
+# potential values by which we raise dune
+deltad_array = seq(from = 1, to = 10, by = 0.5)
+
+# array of total cost
+total_cost_array = c()
+
+for (d in seq_along(deltad_array)) {
+
+  PVL_realizations = c()
+
+  for (j in 1:500) {
+  
+    # poisson process for storms
+    pois_storms_homogeneous = pois_homogenous(nu_hist,50)
+
+    # times at which they occur
+    times_homogeneous = df_future$time[round(pois_storms_homogeneous[[2]]*365.25*24)]
+
+    # tidal contribution
+    tides_homogeneous = df_future$tidal[round(pois_storms_homogeneous[[2]]*365.25*24)]
+
+    # sea level rise contribution
+    slr_homogeneous = df_future$predicted_SLR[round(pois_storms_homogeneous[[2]]*365.25*24)]
+  
+    # storm surge contribution from fitted GPD
+    surge_homogeneous = rgpd(pois_storms_homogeneous[[1]], loc=1, scale = sig, shape = xi)
+
+    # total flood
+    flood_homogeneous = tides_homogeneous + slr_homogeneous + surge_homogeneous
+  
+  
+    # array of PVL for each year
+    PVL_all = c()
+    # Loop through all the possible flood events in the event of a storm
+    for (i in seq_along(flood_homogeneous)) {
+  
+      # determine if there are any losses 
+      if (flood_homogeneous[i] > 1 + deltad_array[d]) {
+  
+        # calculate a vector of r values for all homes in community
+        r = flood_homogeneous[i] - (df_community$g + df_community$b)
+    
+        # calculate loss ratio for all homes in community based on logistic regression
+        lr = exp(-2.4269919 + 0.7358446 *r)/(1+exp(-2.4269919 + 0.7358446 *r))
+    
+        # calculate monetary loss for all homes based on loss ratio
+        loss = df_community$value*lr
+    
+        # total loss for all homes during this storm event
+        total_loss = sum(loss)
+    
+        # present value of future loss for this storm event
+        PVL = total_loss*(1/(1+0.03))^(times_homogeneous[i]-2020)
+    
+      } else {
+        # assume no losses if floods are less than 1 m high
+        PVL = 0
+      }
+      # populate array of all present value losses for all storm events
+      PVL_all[i] = PVL
+    }
+  
+    # All realizations of PVL
+    PVL_total = sum(PVL_all)
+    PVL_realizations[j] = PVL_total
+
+  }
+  # calculating expected loss and total cost
+  expected_loss = mean(PVL_realizations)
+  cost_build = cost_d(deltad_array[d])
+  total_cost = expected_loss + cost_build
+  
+  total_cost_array[d] = total_cost
+
+}
+```
+plot results
+```{r}
+min(total_cost_array)
+
+plot(deltad_array, total_cost_array, 
+     xlab = "Dune elevation amount (m)",  # Label for the x-axis
+     ylab = "Total cost (USD)",  # Label for the y-axis
+     main = "Total cost vs. Dune Elevation Amount",  # Main title of the plot
+     col = "red",  # Color of the points
+     pch = 16)      # Type of point marker
+```
+Optimal strategy is to elevate the dune by 2.5m, which would lead to a total cost of $42,274,639. Makes sense since all storm surge events are less than 2.5m, so you have no flooding at all. The only cost is the up front cost of raising the dune. 
+
+Repeat looking at home elevation with nonhomogeneous poisson process
+```{r}
+# potential values by which we raise homes
+deltab_array = seq(from = 0, to = 1.5, by = .25)
+
+# array of total cost
+total_cost_array = c()
+
+for (b in seq_along(deltab_array)) {
+
+  PVL_realizations = c()
+
+  for (j in 1:500) {
+  
+    # poisson process for storms
+    pois_storms_nonhomogeneous = pois_nonhomogenous(lambda_t,nu_hist,50)
+
+    # times at which they occur
+    times_nonhomogeneous = df_future$time[round(pois_storms_nonhomogeneous[[2]]*365.25*24)]
+
+    # tidal contribution
+    tides_nonhomogeneous = df_future$tidal[round(pois_storms_nonhomogeneous[[2]]*365.25*24)]
+
+    # sea level rise contribution
+    slr_nonhomogeneous = df_future$predicted_SLR[round(pois_storms_nonhomogeneous[[2]]*365.25*24)]
+  
+    # storm surge contribution from fitted GPD
+    surge_nonhomogeneous = rgpd(pois_storms_nonhomogeneous[[1]], loc=1, scale = sig, shape = xi)
+
+    # total flood
+    flood_nonhomogeneous = tides_nonhomogeneous + slr_nonhomogeneous + surge_nonhomogeneous
+  
+  
+    # array of PVL for each year
+    PVL_all = c()
+    # Loop through all the possible flood events in the event of a storm
+    for (i in seq_along(flood_nonhomogeneous)) {
+  
+      # determine if there are any losses 
+      if (flood_nonhomogeneous[i] > 1) {
+  
+        # calculate a vector of r values for all homes in community
+        r = flood_nonhomogeneous[i] - (df_community$g + df_community$b + deltab_array[b])
+    
+        # calculate loss ratio for all homes in community based on logistic regression
+        lr = exp(-2.4269919 + 0.7358446 *r)/(1+exp(-2.4269919 + 0.7358446 *r))
+    
+        # calculate monetary loss for all homes based on loss ratio
+        loss = df_community$value*lr
+    
+        # total loss for all homes during this storm event
+        total_loss = sum(loss)
+    
+        # present value of future loss for this storm event
+        PVL = total_loss*(1/(1+0.03))^(times_nonhomogeneous[i]-2020)
+    
+      } else {
+        # assume no losses if floods are less than 1 m high
+        PVL = 0
+      }
+      # populate array of all present value losses for all storm events
+      PVL_all[i] = PVL
+    }
+  
+    # All realizations of PVL
+    PVL_total = sum(PVL_all)
+    PVL_realizations[j] = PVL_total
+
+  }
+  # calculating expected loss and total cost
+  expected_loss = mean(PVL_realizations)
+  cost_build = cost_b(deltab_array[b])
+  total_cost = expected_loss + cost_build
+  
+  total_cost_array[b] = total_cost
+
+}
+```
+plot results for optimal strategy
+```{r}
+min(total_cost_array)
+
+plot(deltab_array, total_cost_array, 
+     xlab = "Home elevation amount (m)",  # Label for the x-axis
+     ylab = "Total cost (USD)",  # Label for the y-axis
+     main = "Total cost vs. Home Elevation Amount",  # Main title of the plot
+     col = "blue",  # Color of the points
+     pch = 16)      # Type of point marker
+```
+Similar for changing frequency: Optimal strategy is to elevate all homes by 1.5m, which would lead to a total cost of $153,893,972. Slightly higher due to more storms
+Before: Optimal strategy is to elevate all homes by 1.5m, which would lead to a total cost of $153,280,323
+
+Repeat again for nonhomogeneous poisson process for elevating sand dune
+```{r}
+# potential values by which we raise dune
+deltad_array = seq(from = 1, to = 10, by = 0.5)
+
+# array of total cost
+total_cost_array = c()
+
+for (d in seq_along(deltad_array)) {
+
+  PVL_realizations = c()
+
+  for (j in 1:500) {
+  
+    # poisson process for storms
+    pois_storms_nonhomogeneous = pois_nonhomogenous(lambda_t,nu_hist,50)
+
+    # times at which they occur
+    times_nonhomogeneous = df_future$time[round(pois_storms_nonhomogeneous[[2]]*365.25*24)]
+
+    # tidal contribution
+    tides_nonhomogeneous = df_future$tidal[round(pois_storms_nonhomogeneous[[2]]*365.25*24)]
+
+    # sea level rise contribution
+    slr_nonhomogeneous = df_future$predicted_SLR[round(pois_storms_nonhomogeneous[[2]]*365.25*24)]
+  
+    # storm surge contribution from fitted GPD
+    surge_nonhomogeneous = rgpd(pois_storms_nonhomogeneous[[1]], loc=1, scale = sig, shape = xi)
+
+    # total flood
+    flood_nonhomogeneous = tides_nonhomogeneous + slr_nonhomogeneous + surge_nonhomogeneous
+  
+  
+    # array of PVL for each year
+    PVL_all = c()
+    # Loop through all the possible flood events in the event of a storm
+    for (i in seq_along(flood_nonhomogeneous)) {
+  
+      # determine if there are any losses 
+      if (flood_nonhomogeneous[i] > 1 + deltad_array[d]) {
+  
+        # calculate a vector of r values for all homes in community
+        r = flood_nonhomogeneous[i] - (df_community$g + df_community$b)
+    
+        # calculate loss ratio for all homes in community based on logistic regression
+        lr = exp(-2.4269919 + 0.7358446 *r)/(1+exp(-2.4269919 + 0.7358446 *r))
+    
+        # calculate monetary loss for all homes based on loss ratio
+        loss = df_community$value*lr
+    
+        # total loss for all homes during this storm event
+        total_loss = sum(loss)
+    
+        # present value of future loss for this storm event
+        PVL = total_loss*(1/(1+0.03))^(times_nonhomogeneous[i]-2020)
+    
+      } else {
+        # assume no losses if floods are less than 1 m high
+        PVL = 0
+      }
+      # populate array of all present value losses for all storm events
+      PVL_all[i] = PVL
+    }
+  
+    # All realizations of PVL
+    PVL_total = sum(PVL_all)
+    PVL_realizations[j] = PVL_total
+
+  }
+  # calculating expected loss and total cost
+  expected_loss = mean(PVL_realizations)
+  cost_build = cost_d(deltad_array[d])
+  total_cost = expected_loss + cost_build
+  
+  total_cost_array[d] = total_cost
+
+}
+```
+
+
+```{r}
+min(total_cost_array)
+
+plot(deltad_array, total_cost_array, 
+     xlab = "Dune elevation amount (m)",  # Label for the x-axis
+     ylab = "Total cost (USD)",  # Label for the y-axis
+     main = "Total cost vs. Dune Elevation Amount",  # Main title of the plot
+     col = "red",  # Color of the points
+     pch = 16)      # Type of point marker
+```
+Before: Optimal strategy is to elevate the dune by 2.5m, which would lead to a total cost of $43,942,743.
+similar to prior strategy of elevating the dune by 2.5m, which would lead to a total cost of $42,274,639
+slightly more expensive due to more storms and higher likelihood that such storms exceed dune height
+
+
+Overall adapt same strategies, but their overall cost is a bit more expensive due to more potential storms which could cause flooding.
+

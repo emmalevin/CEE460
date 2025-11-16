@@ -1,0 +1,235 @@
+---
+title: "Pset_9, Emma Levin"
+output:
+  pdf_document: default
+  html_document: default
+date: "2024-04-17"
+---
+
+We are given the nonlinear relationship
+$$E(X|V,H) = \alpha V^{\beta_1}H^{\beta_2} $$
+To convert this to a linear function we use the log link function such that 
+$$\log [E(X|V,H) ] = \log [\alpha V^{\beta_1}H^{\beta_2}] = \log\alpha + \beta_1 \log V +  \beta_2 \log H $$
+We will fit a linear regression using the logarithm of each variable 
+```{r}
+# mean oxygenation rate
+x <- c(2.272, 1.44, .981, .496, .743, 1.129, .281, 3.361, 2.794, 1.568, .455, .389)
+# mean velocity
+v <- c(3.07, 3.69, 2.1, 2.68, 2.78, 2.64, 2.92, 2.47, 3.44, 4.65, 2.94, 2.51)
+# mean depth
+h <- c(3.27, 5.09, 4.42, 6.14, 5.66, 7.17, 11.41, 2.12, 2.93, 4.54, 9.5, 6.29)
+
+# do linear regression
+multipleregress.fit <- lm(log(x) ~ log(v) + log(h))
+multipleregress.fit$coef
+
+
+```
+Therefore, $\beta_1 = 0.88$ and $\beta_2 = -1.50$. Additionally, we find with the linear model that $\log(\alpha) = 1.516$, which is our intercept term. Exponentiating the equation to solve for $\alpha$ we find $\alpha=4.56$. Now we solve for the conditional standard deviation using the multiple linear regression equation from class:
+$$s_{Y|V,H} = \sqrt{\frac{\sum_{i=1}^2 (y_i - \beta_0- \beta_1 x_{i1} - \beta_2 x_{i2} )^2}{n-k-2}} $$
+where $n=12$ and $k=2$.
+
+```{r}
+# residuals for numerator
+residuals <- residuals(multipleregress.fit)
+
+# Calculate conditional standard deviation using above formula
+conditional_std_dev <- sqrt(sum(residuals^2)
+                  / (length(residuals) - length(coef(multipleregress.fit)) - 1))
+
+print(conditional_std_dev)
+```
+## Problem 3
+Part a) First, we will use logistic regression to to fit the failure/survival of structures against the distance of
+structures from the coast. We assume a binomial distribution family since the data is classified as a binary failure or survival.
+```{r}
+# data
+df_surge <- read.csv('/Users/emmalevin/desktop/CEE460/HW9_surgedamage.csv')
+
+#fitting logistic regression model
+distance.fit <- glm(house ~ distance, family = "binomial", data = df_surge)
+
+# parameter estimates
+distance.fit$coefficients
+```
+Thus the mean response function is given by
+$$\mu(x)  = \frac{e^{\beta_0 + \beta_1x}}{1 + e^{\beta_0 + \beta_1x}} = \frac{e^{2.66 - 0.02x}}{1 + e^{2.66 - 0.02x}} $$
+Now we will plot the probability of failure against distance:
+```{r}
+beta0 = 2.663554
+beta1 = -0.02159797
+
+plot(df_surge[,3],df_surge[,1], xlab = "Distance (m)", ylab = "Probability of Failure")
+dist = 10:300
+mean = exp(beta0 +beta1*dist)/(1+exp(beta0 +beta1*dist))
+lines(dist,mean)
+abline(v = 150, col = "red", lty = 2)
+abline(h = .36, col = "red", lty = 2)
+```
+To determine the probability of failure for a structure 150 m away from the coast, we read the graph above at the point where x=150 intersects the probability curve (see red dashed lines). The probability of failure for a structure 150 m away is 0.36.
+Part b) Now we will fit the failure/survival of structures against both elevation of structures off the
+ground and distance from the coast using logistic regression. 
+```{r}
+#fitting logistic regression model
+dist_elev.fit <- glm(house ~ elevation + distance, family = "binomial", data = df_surge)
+
+# parameter estimates
+dist_elev.fit$coefficients
+```
+Thus the mean response function is given by
+$$\mu(x)  = \frac{e^{\beta_0 + \beta_1\cdot\mbox{elev} +  \beta_2\cdot\mbox{dist}}}{1 + e^{\beta_0 + \beta_1\cdot\mbox{elev} + \beta_2\cdot\mbox{dist}}} = \frac{e^{6.22 -0.95\cdot\mbox{elev} -0.03\cdot\mbox{dist}}}{1 + e^{6.22 -0.95\cdot\mbox{elev} -0.03\cdot\mbox{dist}}} $$
+We will use the mean function to calculate the failure for a structure 150 meters from the coast and 0.5 meters off the ground
+```{r}
+# constants
+beta0 = dist_elev.fit$coefficients[1]
+beta1 = dist_elev.fit$coefficients[2]
+beta2 = dist_elev.fit$coefficients[3]
+
+# elevation and distance of interest
+e = 0.5
+d = 150
+prob1 = exp(beta0 + beta1*e + beta2*d)/(1+exp(beta0 + beta1*e + beta2*d))
+prob1
+```
+Now we will calculate the probability of failure if the structure were 1 m off the ground.
+```{r}
+# elevation and distance of interest
+e = 1.0
+
+prob2 = exp(beta0 + beta1*e + beta2*d)/(1+exp(beta0 + beta1*e + beta2*d))
+prob2
+```
+As expected, the probability of failure decreases if we elevate the structure. It will be less susceptible to storm surge.
+
+## Problem 4
+Part a) Using the TC data provided, I will perform a Poisson regression of genesis_count on ENSO
+```{r}
+# data
+df_tc <- read.csv('/Users/emmalevin/desktop/CEE460/HW9_TCgenesisWNP.csv')
+
+#fitting poisson regression model
+ENSO.fit <- glm(genesis_count ~ ENSO, family = "poisson", data = df_tc)
+
+# coefficients
+ENSO.fit$coefficients
+```
+Therefore, the conditional mean number of cyclones generated per year given ENSO can be expressed as 
+$$\mu(x)=  e^{\beta_0 + \beta_1\cdot\mbox{ENSO}} =  e^{3.60 - 0.04\cdot\mbox{ENSO}}$$
+The sign of regression (negative) implies that La Niña phases (with ENSO index values <0) are more favorable for storm formation than the La Niña phase (with ENSO index values > 0). 
+
+Part b) First we will calculate the Poisson rate for +2 values of ENSO (El Niño phase) using our mean function above
+```{r}
+beta0 = 3.59824779
+beta1 = -0.03528734
+
+lambda1 = exp(beta0 + beta1*2)
+lambda1
+```
+Now we will simulate 10,000 years of events using our calculated Poisson rate $\lambda$. We begin with a function for the homogeneous poisson process.
+```{r}
+pois_homogenous <- function(lambda,t){
+  ### Initialize variables
+  # vector to store arrival times
+  arrivals = NULL
+  
+  # jth arrival time
+  s = 0; j = 0;
+  
+  repeat{     
+    # Simulate arrival time
+    u = runif(1)
+    x = -1/lambda*log(u)
+    s = s + x
+    
+    # Check
+    if (s > t){
+      break 
+    } else {
+      j = j + 1
+      arrivals[j] = s
+    }
+  }
+  
+  # Number of arrivals
+  n = length(arrivals)
+  
+  # Output
+  return(list(n,arrivals))
+}
+```
+Now we will simulate 10,000 years of events and plot a histogram of the (generated) genesis counts distribution
+```{r}
+# simulating 10,000 realizations of hurricane arrivals and extracting the number of hurricane arrivals in a 1-year period
+sample1 <- replicate(10000, pois_homogenous(lambda1,1)[[1]])
+# histogram of such number of arrivals
+hist(sample1, xlim = c(10,60), freq = FALSE,xlab = "Annual Genesis Frequency" )
+lines(10:60, dpois(10:60, lambda = lambda1))
+```
+Lastly, we will calculate the mean and standard deviation of the distribution.
+```{r}
+mean_sample1 = mean(sample1)
+std_sample1 = sd(sample1)
+
+sprintf("The mean of the simulated genesis count distribution is %.3f", mean_sample1)
+sprintf("and the standard deviation of the simulated genesis count distribution is %3.3f", std_sample1)
+```
+Part c) Here we will repeat part (b) but for ENSO=-2 (La Niña phase). First we will calculate the Poisson rate for -2 values of ENSO (La Niña phase) using our mean function above. 
+```{r}
+beta0 = 3.59824779
+beta1 = -0.03528734
+
+lambda2 = exp(beta0 + beta1*(-2))
+lambda2
+```
+Then we will simulate 10,000 years of events using our calculated Poisson rate $\lambda$ and plot the associated histogram.
+```{r}
+# simulating 10,000 realizations of hurricane arrivals and extracting the number of hurricane arrivals in a 1-year period
+sample2 <- replicate(10000, pois_homogenous(lambda2,1)[[1]])
+# histogram of such number of arrivals
+hist(sample2, xlim = c(10,60), freq = FALSE,xlab = "Annual Genesis Frequency" )
+lines(10:60, dpois(10:60, lambda = lambda2))
+```
+Lastly, we will calculate the mean and standard deviation of the distribution.
+```{r}
+mean_sample2 = mean(sample2)
+std_sample2 = sd(sample2)
+
+sprintf("The mean of the simulated genesis count distribution is %.3f", mean_sample2)
+sprintf("and the standard deviation of the simulated genesis count distribution is %3.3f", std_sample2)
+```
+We observe a higher expected annual genesis frequency during La Niña conditions with a higher variance than during El Niño conditions.
+
+Part d) Now we will perform a Poisson regression of annual genesis counts on ENSO, MDR_SST,
+and the interaction term (ENSO*MDR_SST).
+```{r}
+#fitting poisson regression model
+Poisson_all.fit <- glm(genesis_count ~ ENSO + MDR_SST + ENSO*MDR_SST, family = "poisson", data = df_tc)
+
+# coefficients
+Poisson_all.fit$coefficients
+```
+Therefore, the conditional mean number of cyclones generated per year given ENSO and MDR_SST can be expressed as 
+$$\mu(x)=  e^{\beta_0 + \beta_1\cdot\mbox{ENSO} + \beta_2\cdot\mbox{SST} + \beta_3\cdot\mbox{ENSO*SST}} =   e^{3.597-0.041\cdot\mbox{ENSO}  -0.029\cdot\mbox{SST}  -0.011\cdot\mbox{ENSO*SST}}$$
+Now we will calculate the Poisson rates for two different scenarios
+```{r}
+beta0 = 3.59709831
+beta1 = -0.04055395
+beta2 = -0.02936754
+beta3 = -0.01091812
+
+# Poisson rate for ENSO = +2 and MDR_SST = +1.5
+enso = 2.0
+sst = 1.5
+# use mean function above to calculate lambda
+lambda1 = exp(beta0 + beta1*enso + beta2*sst + beta3*enso*sst)
+
+# Poisson rate for ENSO = -2 and MDR_SST = -1.5
+enso = -2.0
+sst = -1.5
+# use mean function above to calculate lambda
+lambda2 = exp(beta0 + beta1*enso + beta2*sst + beta3*enso*sst)
+
+sprintf("The annual genesis rate for ENSO = +2 and MDR_SST = +1.5 is %.1f", lambda1) 
+sprintf("and the annual genesis rate for ENSO = -2 and MDR_SST = -1.5 is %3.1f", lambda2)
+```
+We observe that the annual genesis count during the La Niña phase with a cooler SST is higher than the annual genesis rate during an El Niño phase with a warmer SST. 
